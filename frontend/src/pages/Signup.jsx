@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import bg from '../assets/bg.png';
 import { useNavigate } from "react-router-dom";
-import { signupUser } from "../services/authService";
+import { authenticateWithGoogle, signupUser } from "../services/authService";
 import { GoogleLogin } from "@react-oauth/google";
-import api from "../api/axios";
 const GRANDMA=bg;
 const GoogleIcon = () => (
   <svg width="17" height="17" viewBox="0 0 24 24">
@@ -632,18 +631,21 @@ const handlesubmit = async (e) => {
                       </div>
 
                       <GoogleLogin
-                          onSuccess={async (credentialResponse) => {
-                          const token = credentialResponse.credential;
-
-                           const res = await api.post("/auth/google", {token,});
-                           localStorage.setItem("token", res.data.token);
-                           navigate("/dashboard");
-                                              }
-                              }
-                      onError={() => {
-                        console.log("Login Failed");
-                      }}
-                    />
+                        onSuccess={async (credentialResponse) => {
+                          setLoading(true);
+                          setError("");
+                          try {
+                            await authenticateWithGoogle(credentialResponse.credential);
+                            setSuccess(true);
+                            navigate("/dashboard");
+                          } catch (err) {
+                            setError(err.response?.data?.message || err.message || "Google sign-in failed");
+                          } finally {
+                            setLoading(false);
+                          }
+                        }}
+                        onError={() => setError("Google sign-in was cancelled or failed. Please try again.")}
+                      />
                     </form>
 
                     { <div style={{
