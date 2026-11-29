@@ -19,6 +19,7 @@ export const generateStoryStream = async (req, res) => {
     const groq = new Groq({
       apiKey: process.env.GROQ_API_KEY,
     });
+    const model = process.env.GROQ_MODEL || "openai/gpt-oss-20b";
 
     // Write SSE headers and flush them immediately
     res.writeHead(200, {
@@ -35,7 +36,7 @@ export const generateStoryStream = async (req, res) => {
 
     const stream = await groq.chat.completions.create({
       messages: formattedMessages,
-      model: "groq/compound",
+      model,
       temperature: 0.9,
       max_tokens: 1200,
       stream: true,
@@ -76,6 +77,11 @@ export const generateStoryStream = async (req, res) => {
       res.write(`data: ${JSON.stringify({
         error: "rate_limited",
         message: "The story engine is catching its breath. Try again in a moment!"
+      })}\n\n`);
+    } else if (error.status === 404 && error.error?.error?.code === "model_not_found") {
+      res.write(`data: ${JSON.stringify({
+        error: "model_unavailable",
+        message: "The configured story model is unavailable. Check GROQ_MODEL in the backend environment."
       })}\n\n`);
     } else {
       res.write(`data: ${JSON.stringify({

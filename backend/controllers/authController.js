@@ -2,6 +2,7 @@ import User from "../models/User.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { OAuth2Client } from "google-auth-library";
+import { randomBytes } from "crypto";
 import cloudinary from "../config/cloudinary.js";
 import { Readable } from "stream";
 import { checkAndAwardTrophies } from "../services/trophyService.js";
@@ -55,14 +56,15 @@ export const signup = async (req, res) => {
     const { email, password } = req.body;
 
     // 1. Validation
-    if ( !email || !password) {
+    if (typeof email !== "string" || !email.trim() || !password) {
       return res.status(400).json({
         message: "All fields are required",
       });
     }
+    const normalizedEmail = email.trim().toLowerCase();
 
     // 2. Check existing user
-    const existingUser = await User.findOne({ email });
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
       return res.status(400).json({
         message: "User already exists",
@@ -74,7 +76,7 @@ export const signup = async (req, res) => {
 
     // 4. Create user
     const user = await User.create({
-      email,
+      email: normalizedEmail,
       password: hashedPassword,
     });
 
@@ -111,14 +113,15 @@ export const login = async (req, res) => {
     const { email, password } = req.body;
 
     // 1. Validate
-    if (!email || !password) {
+    if (typeof email !== "string" || !email.trim() || !password) {
       return res.status(400).json({
         message: "All fields are required",
       });
     }
+    const normalizedEmail = email.trim().toLowerCase();
 
     // 2. Check user exists
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: normalizedEmail });
     if (!user) {
       return res.status(400).json({
         message: "Invalid credentials",
@@ -163,40 +166,56 @@ export const login = async (req, res) => {
   }
 };
 
-const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-
 export const googleAuth = async (req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  if (!clientId) {
+    console.error("Google authentication is unavailable: GOOGLE_CLIENT_ID is not configured");
+    return res.status(503).json({ message: "Google sign-in is not configured" });
+  }
+
+  if (!process.env.JWT_SECRET) {
+    console.error("Google authentication is unavailable: JWT_SECRET is not configured");
+    return res.status(500).json({ message: "Authentication is not configured" });
+  }
+
+  const { credential } = req.body;
+  if (typeof credential !== "string" || !credential) {
+    return res.status(400).json({ message: "Google credential is required" });
+  }
+
+  let payload;
   try {
-    const { token } = req.body;
-
-    // 1. Verify token with Google
-    const ticket = await client.verifyIdToken({
-      idToken: token,
-      audience: process.env.GOOGLE_CLIENT_ID,
+    const ticket = await new OAuth2Client(clientId).verifyIdToken({
+      idToken: credential,
+      audience: clientId,
     });
+    payload = ticket.getPayload();
+  } catch (error) {
+    console.warn("Google credential verification failed:", error.message);
+    return res.status(401).json({ message: "Google sign-in could not verify your account" });
+  }
 
-    const payload = ticket.getPayload();
+  if (!payload?.email || !payload.sub || payload.email_verified !== true) {
+    return res.status(401).json({ message: "Google did not provide a verified email address" });
+  }
 
-    const { email, name,picture } = payload;
-
-    // 2. Check if user exists
+  try {
+    const email = payload.email.trim().toLowerCase();
     let user = await User.findOne({ email });
 
-    // 3. If not, create user
     if (!user) {
+      const randomPassword = randomBytes(32).toString("hex");
       user = await User.create({
-        name,
+        name: payload.name || "",
         email,
-        password: "google_oauth", // dummy
-        avatar: picture || null
-        
+        password: await bcrypt.hash(randomPassword, 10),
+        avatar: payload.picture || null,
       });
     }
 
     await updateLoginStreak(user);
-    await checkAndAwardTrophies(user._id);   // ← add this line only
+    await checkAndAwardTrophies(user._id);
 
-    // 4. Generate JWT
     const appToken = jwt.sign(
       { id: user._id },
       process.env.JWT_SECRET,
@@ -205,11 +224,15 @@ export const googleAuth = async (req, res) => {
 
     res.json({
       token: appToken,
-      user,
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        avatar: user.avatar || null,
+      },
     });
-
   } catch (err) {
-    console.error(err);
+    console.error("Google account sign-in failed:", err);
     res.status(500).json({
       message: "Google authentication failed",
     });

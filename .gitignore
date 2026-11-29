@@ -18,8 +18,11 @@ backend/dist/
 # ======================
 .env
 .env.*
+!.env.example
 frontend/.env
 backend/.env
+!frontend/.env.example
+!backend/.env.example
 
 # ======================
 # LOG FILES
